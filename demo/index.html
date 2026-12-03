@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Image Similarity Search · interactive demo</title>
+<link rel="icon" href="data:,">
+<meta name="description" content="Pick a photo and see the five most similar photos in a CLIP + FAISS index, with cosine similarity scores. Results precomputed by the project's own API.">
+<style>
+  :root { --bg:#f5f6f8; --panel:#fff; --line:#dde1e7; --text:#1d2330; --muted:#5d6676; --accent:#2563eb; --ok:#15803d; --warn:#b45309; --chip:#eef1f5; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#14171c; --panel:#1c2027; --line:#2e343e; --text:#e6e8ec; --muted:#9aa3b0; --accent:#6aa7ff; --ok:#5bc285; --warn:#e0a44f; --chip:#262b34; } }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  a { color:var(--accent); }
+  .wrap { max-width:1180px; margin:0 auto; padding:20px 16px 40px; }
+  header h1 { margin:0 0 4px; font-size:22px; }
+  header p { margin:4px 0; color:var(--muted); max-width:860px; }
+  .links { margin-top:6px; }
+  .links a { margin-right:14px; }
+  .stats { display:flex; flex-wrap:wrap; gap:10px; margin:16px 0; }
+  .stat { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:10px 14px; flex:1 1 220px; }
+  .stat b { display:block; font-size:20px; }
+  .stat span { color:var(--muted); font-size:13px; }
+  h2 { font-size:15px; margin:22px 0 8px; }
+  h2 small { font-weight:normal; color:var(--muted); }
+  .strip { display:grid; grid-template-columns:repeat(auto-fill, minmax(92px, 1fr)); gap:8px; }
+  .thumb { position:relative; padding:0; border:2px solid transparent; border-radius:8px; overflow:hidden; cursor:pointer; background:var(--chip); aspect-ratio:1; }
+  .thumb img { width:100%; height:100%; object-fit:cover; display:block; }
+  .thumb.on { border-color:var(--accent); }
+  .thumb .tag { position:absolute; left:4px; bottom:4px; background:rgba(0,0,0,.62); color:#fff; font-size:11px; padding:1px 6px; border-radius:6px; }
+  .result { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:14px; display:grid; grid-template-columns:minmax(0, 300px) minmax(0, 1fr); gap:16px; }
+  .query img { width:100%; border-radius:8px; display:block; }
+  .label { color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.04em; margin-bottom:6px; }
+  .credit { color:var(--muted); font-size:12px; margin-top:4px; overflow-wrap:anywhere; }
+  .note { margin-top:10px; padding:8px 10px; border-radius:8px; background:var(--chip); font-size:13px; }
+  .hits { display:grid; grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:10px; }
+  .hit { margin:0; }
+  .hit img { width:100%; aspect-ratio:1; object-fit:cover; border-radius:8px; display:block; cursor:pointer; }
+  .hit figcaption { margin-top:4px; font-size:13px; }
+  .score { font-variant-numeric:tabular-nums; font-weight:600; }
+  .same { color:var(--ok); }
+  .diff { color:var(--warn); }
+  .classes { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px; }
+  .classes button { border:1px solid var(--line); background:var(--panel); color:var(--text); border-radius:999px; padding:4px 12px; cursor:pointer; font:inherit; font-size:13px; }
+  .classes button.on { background:var(--accent); border-color:var(--accent); color:#fff; }
+  footer { margin-top:28px; color:var(--muted); font-size:12px; }
+  @media (max-width:640px) { .result { grid-template-columns:1fr; } .hits { grid-template-columns:repeat(2, 1fr); } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Image Similarity Search</h1>
+    <p>Pick a photo to see the five most similar photos in the index, ranked by cosine similarity between
+      CLIP image embeddings (1.0 = identical). The index holds 100 bird and animal photos from Open Images.</p>
+    <p><b>Precomputed:</b> this page runs no model. Every result was computed ahead of time with the project's own
+      search code (<span id="release">the active release</span>); for the photos outside the index, it matches the
+      API's response exactly. To search with your own photo, run the project locally.</p>
+    <div class="links">
+      <a href="https://github.com/Hasta-8/Image_Similarity_Search">Code and how to run it</a>
+      <a href="https://youtu.be/lahenfW94s4">2-minute walkthrough video</a>
+    </div>
+  </header>
+
+  <div class="stats" id="stats"></div>
+
+  <h2>Photos the index has never seen <small>· one per class, not in the index</small></h2>
+  <div class="strip" id="outside"></div>
+
+  <h2 id="result-title">Results</h2>
+  <div class="result" id="result" aria-live="polite"></div>
+
+  <h2>Or pick one of the 100 indexed photos <small>· its own copy (similarity 1.0) is left out</small></h2>
+  <div class="classes" id="classes"></div>
+  <div class="strip" id="indexed"></div>
+
+  <footer>
+    Photos: Open Images V7, each CC BY 2.0 by the author credited next to it (links go to the original on Flickr).
+    Class names are Open Images labels, as annotated: the "Owl" class, for example, includes a falcon.
+    Search: CLIP ViT-B/32 embeddings, exact cosine search with FAISS (<code>IndexFlatIP</code>).
+  </footer>
+</div>
+
+<script>
+// Notes on the photos from outside the index (keyed by file name), written after looking at the results.
+const NOTES = {
+  "33fbb1bd1c205d7c.jpg": "A toy horse. Its closest match is a zebra (0.759), just ahead of a real horse (0.756); the next three are horses.",
+  "253fbd73845dcc33.jpg": "A grey parrot in black and white. Two parrots and three owls in the top 5: close-up bird heads look alike to CLIP.",
+  "31128c23066173b7.jpg": "Two swans, which Open Images labels \"Duck\". The top 4 are ducks; the 5th is a parrot.",
+  "60cd67e33173c5fe.jpg": "Elephant statues in an airport. All five results are real elephants, at 0.64–0.72: the lowest first-result score of the ten.",
+  "542a725b6cc3bde7.jpg": "A falcon, which Open Images labels \"Owl\". All five results are owls, at 0.85–0.91.",
+  "61ead689dba1ebc5.jpg": "Four zebras, then a giraffe (0.815).",
+};
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+let data, byName, current, classFilter = "All";
+
+function credit(p) {
+  return `<a href="${esc(p.source)}" target="_blank" rel="noopener">photo</a> by ${esc(p.author)},
+    <a href="${esc(p.licence)}" target="_blank" rel="noopener">CC BY 2.0</a>`;
+}
+
+function thumb(name, tag) {
+  const p = data.photos[name];
+  const b = document.createElement("button");
+  b.className = "thumb";
+  b.dataset.name = name;
+  b.title = `${p.class}${tag ? " (not in the index)" : ""}`;
+  b.setAttribute("aria-label", `Search with this ${p.class.toLowerCase()} photo`);
+  b.innerHTML = `<img src="samples/${esc(p.file)}" alt="" loading="lazy"><span class="tag">${esc(p.class)}</span>`;
+  b.onclick = () => select(name, true);
+  return b;
+}
+
+function select(name, scroll) {
+  const q = byName[name];
+  if (!q) return;
+  current = name;
+  const p = data.photos[name];
+  document.querySelectorAll(".thumb").forEach((t) => t.classList.toggle("on", t.dataset.name === name));
+  const same = q.results.filter((h) => data.photos[h.name].class === p.class).length;
+  $("result-title").textContent = q.in_index
+    ? `Results for an indexed photo (${p.class}) · ${same} of ${data.k} share its label`
+    : `Results for a photo the index has never seen (${p.class}) · ${same} of ${data.k} share its label`;
+  const note = NOTES[name] ? `<div class="note">${esc(NOTES[name])}</div>` : "";
+  $("result").innerHTML = `
+    <div class="query">
+      <div class="label">Query${q.in_index ? " · in the index" : " · not in the index"}</div>
+      <img src="samples/${esc(p.file)}" alt="Query photo: ${esc(p.class.toLowerCase())}">
+      <div class="credit">Label: ${esc(p.class)} · ${credit(p)}</div>
+      ${note}
+    </div>
+    <div>
+      <div class="label">Top ${data.k} in the index, most similar first</div>
+      <div class="hits">${q.results.map((h, i) => {
+        const r = data.photos[h.name];
+        const ok = r.class === p.class;
+        return `<figure class="hit">
+          <img src="samples/${esc(r.file)}" alt="Result ${i + 1}: ${esc(r.class.toLowerCase())}" data-name="${esc(h.name)}" title="Search with this photo">
+          <figcaption><span class="score">${h.score.toFixed(3)}</span> · <span class="${ok ? "same" : "diff"}">${esc(r.class)}${ok ? "" : " (different label)"}</span>
+          <div class="credit">${credit(r)}</div></figcaption></figure>`;
+      }).join("")}</div>
+    </div>`;
+  $("result").querySelectorAll(".hit img").forEach((img) => (img.onclick = () => select(img.dataset.name, true)));
+  history.replaceState(null, "", `#q=${encodeURIComponent(name)}`);
+  if (scroll) $("result-title").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function renderIndexed() {
+  const grid = $("indexed");
+  grid.innerHTML = "";
+  data.queries
+    .filter((q) => q.in_index && (classFilter === "All" || data.photos[q.name].class === classFilter))
+    .forEach((q) => grid.appendChild(thumb(q.name)));
+  document.querySelectorAll(".thumb").forEach((t) => t.classList.toggle("on", t.dataset.name === current));
+}
+
+async function start() {
+  data = await (await fetch("samples/results.json")).json();
+  byName = Object.fromEntries(data.queries.map((q) => [q.name, q]));
+  const s = data.summary;
+  $("release").textContent = `release ${data.release_id}, ${data.model}`;
+  $("stats").innerHTML = `
+    <div class="stat"><b>${Math.round(s.precision_at_5 * 100)}%</b><span>of the top 5 share the query's label, over all 100 indexed photos (each searched against the other 99)</span></div>
+    <div class="stat"><b>${s.outside_top1_same_class} of ${s.outside_count}</b><span>photos from outside the index get a first result with the same label</span></div>
+    <div class="stat"><b>mAP 0.844</b><span>on the INRIA Holidays retrieval benchmark (500 queries), measured separately; see the README</span></div>`;
+  const outside = data.queries.filter((q) => !q.in_index);
+  outside.forEach((q) => $("outside").appendChild(thumb(q.name, true)));
+  const classes = ["All", ...Object.keys(s.by_class)];
+  classes.forEach((c) => {
+    const b = document.createElement("button");
+    b.textContent = c === "All" ? "All" : `${c} · ${Math.round(s.by_class[c] * 100)}%`;
+    b.title = c === "All" ? "" : `${c}: ${Math.round(s.by_class[c] * 100)}% of the top 5 share the label`;
+    b.className = c === classFilter ? "on" : "";
+    b.onclick = () => {
+      classFilter = c;
+      document.querySelectorAll(".classes button").forEach((x) => x.classList.toggle("on", x === b));
+      renderIndexed();
+    };
+    $("classes").appendChild(b);
+  });
+  renderIndexed();
+  const hash = decodeURIComponent((location.hash.match(/q=([^&]+)/) || [])[1] || "");
+  const zebra = outside.find((q) => data.photos[q.name].class === "Zebra");
+  select(byName[hash] ? hash : (zebra || outside[0]).name, false);
+}
+start().catch((e) => { $("result").textContent = `Could not load the results: ${e}`; });
+</script>
+</body>
+</html>

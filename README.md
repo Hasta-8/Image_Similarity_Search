@@ -10,8 +10,10 @@ reproducible index builds, versioned releases with rollback, a pinned model
 version, hardening for public demos, and measured retrieval quality on a
 public benchmark.
 
-**▶ [2-minute narrated walkthrough video](https://youtu.be/lahenfW94s4)**: three
-example searches, how the search works, and the measured results.
+**▶ [Try the interactive demo](https://hasta-8.github.io/Image_Similarity_Search/)** (precomputed
+results, runs in the browser): pick any of 110 photos, 10 of them not in the index, and see its five
+nearest neighbours with their similarity scores. · **[2-minute narrated walkthrough video](https://youtu.be/lahenfW94s4)**:
+three example searches, how the search works, and the measured results.
 
 **Highlights**
 
@@ -235,6 +237,32 @@ INRIA's official scorer can read.
 
 ---
 
+## 🌐 Hosted demo
+
+[hasta-8.github.io/Image_Similarity_Search](https://hasta-8.github.io/Image_Similarity_Search/)
+is a static page (`demo/`, published by `.github/workflows/pages.yml`) with no API
+behind it. `scripts/build_demo_samples.py` computes its results with the backend's own
+code (the active release, the pinned CLIP model and `search_index`):
+
+- each of the 100 indexed photos searched against the other 99 (its own match,
+  similarity 1.0, left out): **82% of the top 5 share the query's Open Images label**
+  (by class: penguin 100%, cat and duck 96%, horse and giraffe 62%);
+- 10 photos that are not in the index (the 11th Open Images photo of each class,
+  from `fetch_demo_dataset.py --per-class 11`): **9 of 10 get a first result with
+  the same label**. The miss is a toy horse, closest to a zebra (0.759) and then a
+  horse (0.756). For these, the script checks that `POST /search-image` returns the
+  same five photos and scores.
+
+Labels are as annotated in Open Images (the "Owl" class includes a falcon), so the
+label agreement is a rough guide; the benchmark above is the measured result.
+
+```bash
+python scripts/fetch_demo_dataset.py --output /tmp/oi11 --per-class 11
+python scripts/build_demo_samples.py --outside /tmp/oi11   # about 1 minute on CPU
+```
+
+---
+
 ## 📁 Project Structure
 
 ```
@@ -260,6 +288,8 @@ ImgSimiSearch/
 ├── frontend/src/                # React UI: App.js, api.js, components/SearchBox.jsx
 ├── evaluation/                  # INRIA Holidays tools and ground-truth schema
 ├── scripts/fetch_demo_dataset.py  # Downloads the demo dataset (Open Images V7, CC BY 2.0)
+├── scripts/build_demo_samples.py  # Precomputes the hosted demo's results (demo/samples/)
+├── demo/                        # Hosted demo page (GitHub Pages), precomputed results
 └── deploy/                      # Demo launcher, Nginx and systemd templates
 ```
 
@@ -282,7 +312,8 @@ ImgSimiSearch/
 ## 📝 License
 
 The source code is released under the [MIT License](LICENSE). Image datasets
-are not part of this repository. The demo dataset is 100 photos from the
+are not part of this repository, except the hosted demo's 110 downscaled photos in
+`demo/samples/img/` (CC BY 2.0, each credited on the page and in `demo/samples/results.json`). The demo dataset is 100 photos from the
 [Open Images V7](https://storage.googleapis.com/openimages/web/index.html) validation
 split (10 classes of birds and animals, no photos labelled with people), each
 CC BY 2.0 by its Flickr author; `scripts/fetch_demo_dataset.py` downloads them and
